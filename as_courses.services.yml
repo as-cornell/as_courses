@@ -20,6 +20,11 @@ services:
     arguments: ['@as_courses.api']
     tags:
       - { name: twig.extension }
+  as_courses.parseCourseBlockJson:
+    class: Drupal\as_courses\parseCourseBlockJson
+    arguments: ['@as_courses.api']
+    tags:
+      - { name: twig.extension }
   as_courses.parsePersonCoursesJson:
     class: Drupal\as_courses\parsePersonCoursesJson
     arguments: ['@as_courses.api']

@@ -52,6 +52,33 @@ class CoursesApiService {
   const API_BASE_URL = 'https://classes.cornell.edu/api/2.0/search/classes.json';
 
   /**
+   * Instruction modes sent in place of a subject for a roster-wide search.
+   *
+   * A class matches when any of its sections has one of these modes. Seen on
+   * the Fall 2026 roster: P, IS, RE, OL, SD and AD; HY and DL are kept in case
+   * they return. Unknown codes are accepted by the API and match nothing.
+   *
+   * @var string[]
+   */
+  const ALL_INSTRUCTION_MODES = ['P', 'IS', 'RE', 'OL', 'SD', 'AD', 'HY', 'DL'];
+
+  /**
+   * Seconds to leave between requests that miss the cache.
+   *
+   * The API asks for no more than one request per second.
+   *
+   * @var float
+   */
+  const MIN_REQUEST_INTERVAL = 1.0;
+
+  /**
+   * When the last API request was sent, as a microtime float.
+   *
+   * @var float
+   */
+  protected static $lastRequest = 0.0;
+
+  /**
    * Constructs a CoursesApiService object.
    *
    * @param \GuzzleHttp\ClientInterface $http_client
@@ -87,6 +114,21 @@ class CoursesApiService {
    *   Array of course data, or NULL if no courses found or error occurred.
    */
   public function getCoursesBySubject($semester, $subjects) {
+    // The API takes one subject per request, so a list is fetched subject by
+    // subject (each cached on its own) and merged.
+    $list = $this->splitSubjects($subjects);
+    if (count($list) > 1) {
+      $merged = [];
+      foreach ($list as $subject) {
+        $merged = array_merge($merged, $this->getCoursesBySubject($semester, $subject) ?? []);
+      }
+      return $merged ?: NULL;
+    }
+    if (!$list || !$this->isSemester($semester)) {
+      return NULL;
+    }
+    $subjects = $list[0];
+
     $cid = "as_courses:{$semester}:{$subjects}";
 
     // Check cache first.
@@ -136,6 +178,118 @@ class CoursesApiService {
   }
 
   /**
+   * Fetches specific courses from one subject, in the order given.
+   *
+   * @param string $semester
+   *   The semester code (e.g., 'FA26').
+   * @param string $prefix
+   *   One subject code (e.g., 'GOVT').
+   * @param string $numbers
+   *   Catalog numbers separated by commas or spaces (e.g., '1111, 2225').
+   *
+   * @return array|null
+   *   Array of course data, or NULL if none of the courses were found.
+   */
+  public function getCoursesByNumber($semester, $prefix, $numbers) {
+    $prefix = $this->splitSubjects($prefix)[0] ?? NULL;
+    $wanted = array_values(array_filter(
+      preg_split('/[\s,]+/', strtoupper(trim((string) $numbers))),
+      fn($n) => preg_match('/^\d{4}[A-Z]?$/', $n)
+    ));
+    if (!$prefix || !$wanted) {
+      return NULL;
+    }
+
+    // One request for the subject, then pick the courses out of it.
+    $by_number = [];
+    foreach ($this->getCoursesBySubject($semester, $prefix) ?? [] as $course) {
+      $by_number[$course['catalogNbr']] ??= $course;
+    }
+    $courses = [];
+    foreach (array_unique($wanted) as $number) {
+      if (isset($by_number[$number])) {
+        $courses[] = $by_number[$number];
+      }
+    }
+    return $courses ?: NULL;
+  }
+
+  /**
+   * Fetches courses matching a search term.
+   *
+   * With subjects, every course in those subjects whose title or description
+   * contains the term, which is what the Class Roster website's search does.
+   * Without subjects, a single roster-wide request; the API's own search only
+   * looks at titles, so courses that mention the term only in the
+   * description are not found this way.
+   *
+   * @param string $semester
+   *   The semester code (e.g., 'FA26').
+   * @param string $term
+   *   The search term (e.g., 'Democracy').
+   * @param string $subjects
+   *   Optional comma-separated subject codes to search within.
+   *
+   * @return array|null
+   *   Array of course data, or NULL if nothing matched.
+   */
+  public function getCoursesBySearch($semester, $term, $subjects = '') {
+    $term = trim(preg_replace('/\s+/', ' ', (string) $term));
+    if ($term === '' || !$this->isSemester($semester)) {
+      return NULL;
+    }
+
+    if ($this->splitSubjects($subjects)) {
+      $matches = array_filter(
+        $this->getCoursesBySubject($semester, $subjects) ?? [],
+        fn($course) => mb_stripos(strip_tags(($course['titleLong'] ?? '') . ' ' . ($course['description'] ?? '')), $term) !== FALSE
+      );
+      return $matches ? array_values($matches) : NULL;
+    }
+
+    $cid = "as_courses:{$semester}:search:" . md5(mb_strtolower($term));
+    if ($cache = $this->cache->get($cid)) {
+      if (!empty($cache->data)) {
+        return $cache->data;
+      }
+    }
+
+    // The API needs a subject unless a filter such as instructMode[] is
+    // given, so every instruction mode stands in for "all subjects".
+    $modes = implode('', array_map(fn($mode) => '&instructMode%5B%5D=' . $mode, self::ALL_INSTRUCTION_MODES));
+    $url = self::API_BASE_URL . "?roster={$semester}&q=" . rawurlencode($term) . $modes;
+
+    return $this->fetchFromApi($url, $cid);
+  }
+
+  /**
+   * Splits a comma-separated subject list into valid, unique subject codes.
+   *
+   * @param string $subjects
+   *   Subject codes such as 'MATH, psych'.
+   *
+   * @return string[]
+   *   Upper-cased codes; anything that is not a subject code is dropped.
+   */
+  protected function splitSubjects($subjects) {
+    $codes = array_map('trim', explode(',', strtoupper((string) $subjects)));
+    return array_values(array_unique(array_filter($codes, fn($code) => preg_match('/^[A-Z][A-Z0-9]{1,7}$/', $code))));
+  }
+
+  /**
+   * Checks a roster code such as FA26.
+   *
+   * @param string $semester
+   *   The semester code.
+   *
+   * @return bool
+   *   TRUE when it is a roster code.
+   */
+  protected function isSemester($semester) {
+    return (bool) preg_match('/^(FA|SP|SU|WI)\d{2}$/', (string) $semester);
+  }
+
+  /**
    * Fetches data from the Cornell Classes API.
    *
    * @param string $url
@@ -150,6 +304,14 @@ class CoursesApiService {
     $config = $this->configFactory->get('as_courses.settings');
     $timeout = $config->get('api_timeout') ?? 10;
     $cache_duration = $config->get('cache_duration') ?? 3600;
+
+    // Keep uncached requests at least MIN_REQUEST_INTERVAL apart, so a page
+    // with several course lists stays within the API's usage limit.
+    $wait = self::MIN_REQUEST_INTERVAL - (microtime(TRUE) - static::$lastRequest);
+    if ($wait > 0) {
+      usleep((int) ($wait * 1000000));
+    }
+    static::$lastRequest = microtime(TRUE);
 
     try {
       $response = $this->httpClient->request('GET', $url, [

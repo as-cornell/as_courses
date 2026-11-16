@@ -2,6 +2,40 @@
 
 All notable changes to the AS Courses module will be documented in this file.
 
+## [2.1.0] - 2026-11-16
+
+### Added
+
+- `parse_course_block_json()` Twig function for the course block paragraph:
+  specific courses (one prefix and a list of course numbers, in the order
+  given), a search term (title and description within chosen subjects, or
+  titles across the whole roster), or whole subjects.
+- `CoursesApiService::getCoursesByNumber()` and `getCoursesBySearch()`.
+  A roster-wide search passes every instruction mode in place of a subject,
+  which the API requires otherwise.
+- `CourseRecords`, one place that turns API classes into template records.
+
+### Fixed
+
+- A comma-separated subject list ('MATH,PSYCH') returned no courses: the API
+  takes one subject per request. Each subject is now fetched and cached on
+  its own and the results merged.
+- `offered` and `catalogDistr` were empty for Fall 2025 and later rosters,
+  where the API no longer fills `catalogWhenOffered` or `catalogDistr`. They
+  now come from `lastTermsOffered` and `crseAttrValueGroups`.
+- Subject and roster codes are validated before they go into a request URL.
+
+### Changed
+
+- Requests that miss the cache are kept at least one second apart, per the
+  API's usage policy.
+- A .gitignore keeps .DS_Store files out (unreleased since 2.0.0).
+
+### Known issue
+
+- `SemesterGeneratorServiceTest::testGetSemestersBetween` expects 8 semesters
+  for 2025 to 2026 and gets 5. It fails on 2.0.0 too and is not changed here.
+
 ## [2.0.0] - 2026-03-04
 
 ### Added

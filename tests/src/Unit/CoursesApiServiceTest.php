@@ -199,4 +199,89 @@ class CoursesApiServiceTest extends UnitTestCase {
     $this->assertNull($result);
   }
 
+  /**
+   * Mocks a cache miss and an API response for a URL fragment.
+   */
+  protected function mockApi($cid, $url_part, array $classes) {
+    $this->cache->get($cid)->willReturn(FALSE);
+    $this->cache->set($cid, Argument::any(), Argument::type('int'))->willReturn(NULL);
+    $response = new Response(200, [], json_encode(['data' => ['classes' => $classes]]));
+    $this->httpClient->request('GET', Argument::containingString($url_part), Argument::any())
+      ->willReturn($response);
+  }
+
+  /**
+   * Tests that a comma-separated subject list is fetched one subject at a time.
+   *
+   * @covers ::getCoursesBySubject
+   */
+  public function testGetCoursesBySubjectList() {
+    $this->mockApi('as_courses:FA26:GOVT', 'subject=GOVT', [['subject' => 'GOVT', 'catalogNbr' => '1111']]);
+    $this->mockApi('as_courses:FA26:HIST', 'subject=HIST', [['subject' => 'HIST', 'catalogNbr' => '2500']]);
+
+    $result = $this->service->getCoursesBySubject('FA26', 'govt, HIST');
+
+    $this->assertEquals(['GOVT', 'HIST'], array_column($result, 'subject'));
+  }
+
+  /**
+   * Tests that subject codes and roster codes are validated.
+   *
+   * @covers ::getCoursesBySubject
+   */
+  public function testGetCoursesBySubjectRejectsBadInput() {
+    $this->httpClient->request(Argument::cetera())->shouldNotBeCalled();
+
+    $this->assertNull($this->service->getCoursesBySubject('FA26', 'GOVT&q=x'));
+    $this->assertNull($this->service->getCoursesBySubject('2026', 'GOVT'));
+  }
+
+  /**
+   * Tests that specific courses come back in the order given.
+   *
+   * @covers ::getCoursesByNumber
+   */
+  public function testGetCoursesByNumber() {
+    $this->mockApi('as_courses:FA26:GOVT', 'subject=GOVT', [
+      ['subject' => 'GOVT', 'catalogNbr' => '1111'],
+      ['subject' => 'GOVT', 'catalogNbr' => '2225'],
+      ['subject' => 'GOVT', 'catalogNbr' => '3021'],
+    ]);
+
+    $result = $this->service->getCoursesByNumber('FA26', 'GOVT', '3021, 1111 9999');
+
+    $this->assertEquals(['3021', '1111'], array_column($result, 'catalogNbr'));
+  }
+
+  /**
+   * Tests that a search within subjects also matches descriptions.
+   *
+   * @covers ::getCoursesBySearch
+   */
+  public function testGetCoursesBySearchWithinSubjects() {
+    $this->mockApi('as_courses:FA26:GOVT', 'subject=GOVT', [
+      ['subject' => 'GOVT', 'catalogNbr' => '1109', 'titleLong' => 'Global Politics', 'description' => 'How <em>democracy</em> spreads.'],
+      ['subject' => 'GOVT', 'catalogNbr' => '6211', 'titleLong' => 'Democracy', 'description' => ''],
+      ['subject' => 'GOVT', 'catalogNbr' => '1111', 'titleLong' => 'Intro to American Government', 'description' => 'Institutions.'],
+    ]);
+
+    $result = $this->service->getCoursesBySearch('FA26', 'Democracy', 'GOVT');
+
+    $this->assertEquals(['1109', '6211'], array_column($result, 'catalogNbr'));
+  }
+
+  /**
+   * Tests that a search with no subjects asks the API across the roster.
+   *
+   * @covers ::getCoursesBySearch
+   */
+  public function testGetCoursesBySearchAcrossRoster() {
+    $cid = 'as_courses:FA26:search:' . md5('democracy');
+    $this->mockApi($cid, 'q=Democracy&instructMode%5B%5D=P', [['subject' => 'AMST', 'catalogNbr' => '2001']]);
+
+    $result = $this->service->getCoursesBySearch('FA26', ' Democracy ');
+
+    $this->assertEquals(['AMST'], array_column($result, 'subject'));
+  }
+
 }

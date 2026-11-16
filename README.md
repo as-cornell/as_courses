@@ -89,6 +89,28 @@ All Twig functions available in templates:
 {% endfor %}
 ```
 
+**1a. Course Block: Specific Courses, a Search, or Subjects**
+```twig
+{# Arguments: semester, subjects, course prefix, course numbers, search term, number shown, order.
+   The first of these that is filled in decides the list:
+   prefix + numbers -> those courses, in the order given (one API request);
+   search term      -> title or description matches within the subjects,
+                       or title matches across the whole roster if no subjects;
+   subjects         -> every course in those subjects. #}
+{% set courses = parse_course_block_json('FA26', '', 'GOVT', '1111, 2225', '', '', '') %}
+{% set courses = parse_course_block_json('FA26', 'GOVT, HIST', '', '', 'Democracy', 10, '') %}
+```
+
+Subject lists such as 'MATH, PSYCH' are fetched one subject at a time, since
+the API takes one subject per request. Requests that miss the cache are kept
+at least one second apart, as the API's usage policy asks.
+
+Each course record carries `subject`, `number`, `title`, `description`,
+`offered`, `acadGroup`, `acadCareer` and `catalogDistr`. From the Fall 2025
+roster on, the API leaves `catalogWhenOffered` and `catalogDistr` empty, so
+`offered` is built from `lastTermsOffered` ("Offered Fall 2026, Spring 2026")
+and `catalogDistr` from the Distribution Requirements in `crseAttrValueGroups`.
+
 **2. Display Courses by Instructor (NetID)**
 ```twig
 {# Get courses taught by NetID abc123 in Fall 2026 #}

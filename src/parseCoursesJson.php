@@ -67,33 +67,7 @@ class parseCoursesJson extends \Twig\Extension\AbstractExtension implements Cont
    */
   public function parse_courses_json($semester,$subjects,$courses_shown,$list_order)
   {
-    $course_record = [];
-
-    //convert from real number to 0 base
-    if (!empty($courses_shown)) {
-    $courses_shown = $courses_shown - 1;
-    $course_count = 0;
-    }
-
     $courses_json = $this->coursesApi->getCoursesBySubject($semester, $subjects);
-    //multiple random courses with shuffle()
-    //https://www.w3schools.com/php/func_array_shuffle.asp
-    if ($list_order == 'random'){
-      shuffle($courses_json);
-      }
-    if (!empty($courses_json)) {
-      foreach ($courses_json as $course_data) {
-        if (!empty($courses_shown) &&  $course_count <= $courses_shown) {
-          // get a certain number of courses
-          $course_record[] = array('subject' => $course_data['subject'], 'number' => $course_data['catalogNbr'], 'title' => $course_data['titleLong'], 'description' => $course_data['description'], 'offered' => $course_data['catalogWhenOffered'], 'acadGroup' => $course_data['acadGroup'], 'acadCareer' => $course_data['acadCareer'],'catalogDistr' => $course_data['catalogDistr']);
-          $course_count++;
-        }
-        if (empty($courses_shown)) {
-          // get all courses
-          $course_record[] = array('subject' => $course_data['subject'], 'number' => $course_data['catalogNbr'], 'title' => $course_data['titleLong'], 'description' => $course_data['description'], 'offered' => $course_data['catalogWhenOffered'], 'acadGroup' => $course_data['acadGroup'], 'acadCareer' => $course_data['acadCareer'],'catalogDistr' => $course_data['catalogDistr']);
-        }
-      }
-    }
-    return $course_record;
+    return CourseRecords::build($courses_json, $courses_shown, $list_order);
   }
 }
