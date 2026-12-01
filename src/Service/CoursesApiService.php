@@ -7,6 +7,7 @@ use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\RequestException;
 
 /**
  * Service for interacting with the Cornell Classes API.
@@ -132,10 +133,8 @@ class CoursesApiService {
     $cid = "as_courses:{$semester}:{$subjects}";
 
     // Check cache first.
-    if ($cache = $this->cache->get($cid)) {
-      if (!empty($cache->data)) {
-        return $cache->data;
-      }
+    if (($cached = $this->fromCache($cid)) !== NULL) {
+      return $cached ?: NULL;
     }
 
     // Build API URL.
@@ -162,10 +161,8 @@ class CoursesApiService {
     $cid = "as_courses:{$semester}:{$netid}";
 
     // Check cache first.
-    if ($cache = $this->cache->get($cid)) {
-      if (!empty($cache->data)) {
-        return $cache->data;
-      }
+    if (($cached = $this->fromCache($cid)) !== NULL) {
+      return $cached ?: NULL;
     }
 
     // Build API URL.
@@ -248,10 +245,8 @@ class CoursesApiService {
     }
 
     $cid = "as_courses:{$semester}:search:" . md5(mb_strtolower($term));
-    if ($cache = $this->cache->get($cid)) {
-      if (!empty($cache->data)) {
-        return $cache->data;
-      }
+    if (($cached = $this->fromCache($cid)) !== NULL) {
+      return $cached ?: NULL;
     }
 
     // The API needs a subject unless a filter such as instructMode[] is
@@ -290,7 +285,30 @@ class CoursesApiService {
   }
 
   /**
+   * Reads a cached result.
+   *
+   * @param string $cid
+   *   The cache ID.
+   *
+   * @return array|null
+   *   The cached classes; an empty array when the API is known to have none
+   *   (see fetchFromApi()); NULL on a miss or anything that is not an array,
+   *   so a broken entry is fetched again rather than served.
+   */
+  protected function fromCache($cid) {
+    $cache = $this->cache->get($cid);
+    return ($cache && is_array($cache->data)) ? $cache->data : NULL;
+  }
+
+  /**
    * Fetches data from the Cornell Classes API.
+   *
+   * "No classes" is an answer, not a failure: the API returns 404 for a
+   * search with no results (an instructor who does not teach that term,
+   * which is most faculty in winter), and sometimes 200 with no classes.
+   * Both are cached as an empty array for the usual duration, so a page for
+   * someone with no classes does not call the API on every build, and
+   * neither is logged above debug. Other errors are logged and not cached.
    *
    * @param string $url
    *   The API URL to fetch from.
@@ -298,7 +316,7 @@ class CoursesApiService {
    *   The cache ID to use for storing the result.
    *
    * @return array|null
-   *   Array of course data, or NULL if error occurred.
+   *   Array of course data, or NULL if there is none or an error occurred.
    */
   protected function fetchFromApi($url, $cid) {
     $config = $this->configFactory->get('as_courses.settings');
@@ -318,27 +336,18 @@ class CoursesApiService {
         'timeout' => $timeout,
         'connect_timeout' => $timeout,
       ]);
-
-      $data = $response->getBody()->getContents();
-
-      if (!empty($data)) {
-        $json = json_decode($data, TRUE);
-
-        if (is_array($json) && !empty($json['data']['classes'])) {
-          $courses_json = $json['data']['classes'];
-
-          // Set cache.
-          $this->cache->set($cid, $courses_json, time() + $cache_duration);
-
-          return $courses_json;
-        }
-        else {
-          $this->logger->warning('No courses found in API response for URL: @url', [
-            '@url' => $url,
-          ]);
-          return NULL;
-        }
+      $json = json_decode($response->getBody()->getContents(), TRUE);
+    }
+    catch (RequestException $e) {
+      if ($e->hasResponse() && $e->getResponse()->getStatusCode() === 404) {
+        $this->cacheNoClasses($url, $cid, $cache_duration);
+        return NULL;
       }
+      $this->logger->error('Failed to fetch courses from Cornell API: @message. URL: @url', [
+        '@message' => $e->getMessage(),
+        '@url' => $url,
+      ]);
+      return NULL;
     }
     catch (GuzzleException $e) {
       $this->logger->error('Failed to fetch courses from Cornell API: @message. URL: @url', [
@@ -355,7 +364,35 @@ class CoursesApiService {
       return NULL;
     }
 
-    return NULL;
+    if (!is_array($json)) {
+      $this->logger->warning('Unreadable response from Cornell API for URL: @url', [
+        '@url' => $url,
+      ]);
+      return NULL;
+    }
+    if (empty($json['data']['classes'])) {
+      $this->cacheNoClasses($url, $cid, $cache_duration);
+      return NULL;
+    }
+
+    $courses_json = $json['data']['classes'];
+    $this->cache->set($cid, $courses_json, time() + $cache_duration);
+    return $courses_json;
+  }
+
+  /**
+   * Caches a search that the API says has no classes.
+   *
+   * @param string $url
+   *   The API URL that was fetched.
+   * @param string $cid
+   *   The cache ID.
+   * @param int $cache_duration
+   *   How long to keep it, in seconds.
+   */
+  protected function cacheNoClasses($url, $cid, $cache_duration) {
+    $this->cache->set($cid, [], time() + $cache_duration);
+    $this->logger->debug('No classes for URL: @url', ['@url' => $url]);
   }
 
 }

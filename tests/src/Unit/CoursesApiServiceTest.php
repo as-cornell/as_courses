@@ -284,4 +284,91 @@ class CoursesApiServiceTest extends UnitTestCase {
     $this->assertEquals(['AMST'], array_column($result, 'subject'));
   }
 
+
+  /**
+   * Tests that a 404 (no classes) is cached as empty and not logged as an error.
+   *
+   * @covers ::fetchFromApi
+   */
+  public function testNoClassesNotFoundIsCachedQuietly() {
+    $cid = 'as_courses:WI27:km626';
+    $this->cache->get($cid)->willReturn(FALSE);
+    $request = $this->prophesize(\Psr\Http\Message\RequestInterface::class)->reveal();
+    $this->httpClient->request('GET', Argument::containingString('instructor=km626'), Argument::any())
+      ->willThrow(new RequestException('Not Found', $request, new Response(404)));
+
+    $this->cache->set($cid, [], Argument::type('int'))->shouldBeCalled();
+    $this->logger->error(Argument::cetera())->shouldNotBeCalled();
+    $this->logger->debug(Argument::cetera())->shouldBeCalled();
+
+    $this->assertNull($this->service->getCoursesByInstructor('WI27', 'km626'));
+  }
+
+  /**
+   * Tests that a 200 with no classes is cached as empty too.
+   *
+   * @covers ::fetchFromApi
+   */
+  public function testEmptyClassListIsCached() {
+    $cid = 'as_courses:WI27:PSYCH';
+    $this->cache->get($cid)->willReturn(FALSE);
+    $this->httpClient->request('GET', Argument::any(), Argument::any())
+      ->willReturn(new Response(200, [], json_encode(['data' => ['classes' => []]])));
+
+    $this->cache->set($cid, [], Argument::type('int'))->shouldBeCalled();
+    $this->logger->warning(Argument::cetera())->shouldNotBeCalled();
+    $this->logger->debug(Argument::cetera())->shouldBeCalled();
+
+    $this->assertNull($this->service->getCoursesBySubject('WI27', 'PSYCH'));
+  }
+
+  /**
+   * Tests that a cached empty result is served without calling the API.
+   *
+   * @covers ::getCoursesByInstructor
+   * @covers ::fromCache
+   */
+  public function testCachedNoClassesSkipsTheApi() {
+    $cid = 'as_courses:WI27:km626';
+    $this->cache->get($cid)->willReturn((object) ['data' => []]);
+    $this->httpClient->request(Argument::cetera())->shouldNotBeCalled();
+
+    $this->assertNull($this->service->getCoursesByInstructor('WI27', 'km626'));
+  }
+
+  /**
+   * Tests that a broken cache entry is fetched again rather than served.
+   *
+   * @covers ::fromCache
+   */
+  public function testBrokenCacheEntryIsFetchedAgain() {
+    $cid = 'as_courses:SP27:km626';
+    $classes = [['subject' => 'MATH', 'catalogNbr' => '1110']];
+    $this->cache->get($cid)->willReturn((object) ['data' => NULL]);
+    $this->cache->set($cid, $classes, Argument::type('int'))->shouldBeCalled();
+    $this->httpClient->request('GET', Argument::any(), Argument::any())
+      ->willReturn(new Response(200, [], json_encode(['data' => ['classes' => $classes]])));
+
+    $this->assertEquals($classes, $this->service->getCoursesByInstructor('SP27', 'km626'));
+  }
+
+  /**
+   * Tests that a server error is still logged and not cached.
+   *
+   * @covers ::fetchFromApi
+   */
+  public function testServerErrorIsLoggedNotCached() {
+    $cid = 'as_courses:SP27:km626';
+    $this->cache->get($cid)->willReturn(FALSE);
+    $request = $this->prophesize(\Psr\Http\Message\RequestInterface::class)->reveal();
+    $this->httpClient->request('GET', Argument::any(), Argument::any())
+      ->willThrow(new RequestException('Server Error', $request, new Response(500)));
+
+    $this->cache->set(Argument::cetera())->shouldNotBeCalled();
+    $this->logger->error(Argument::containingString('Failed to fetch courses'), Argument::any())
+      ->shouldBeCalled();
+
+    $this->assertNull($this->service->getCoursesByInstructor('SP27', 'km626'));
+  }
+
 }

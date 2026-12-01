@@ -2,6 +2,18 @@
 
 All notable changes to the AS Courses module will be documented in this file.
 
+## [2.1.1] - 2026-12-01
+
+### Fixed
+
+- An instructor with no classes in a term (a 404 from the roster API, which
+  is most faculty in winter) was logged as an error on every page build and
+  fetched again each time, because empty results were never cached. "No
+  classes" is now cached as an empty array for `cache_duration` and logged
+  at debug only; a 200 with no classes is treated the same. Other errors are
+  still logged and not cached, and a cache entry that is not an array is
+  fetched again, as before (as-cornell/as_courses#2).
+
 ## [2.1.0] - 2026-11-16
 
 ### Added
