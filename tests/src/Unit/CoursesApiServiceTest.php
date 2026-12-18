@@ -299,7 +299,7 @@ class CoursesApiServiceTest extends UnitTestCase {
 
     $this->cache->set($cid, [], Argument::type('int'))->shouldBeCalled();
     $this->logger->error(Argument::cetera())->shouldNotBeCalled();
-    $this->logger->debug(Argument::cetera())->shouldBeCalled();
+    $this->logger->debug(Argument::cetera())->shouldNotBeCalled();
 
     $this->assertNull($this->service->getCoursesByInstructor('WI27', 'km626'));
   }
@@ -317,7 +317,7 @@ class CoursesApiServiceTest extends UnitTestCase {
 
     $this->cache->set($cid, [], Argument::type('int'))->shouldBeCalled();
     $this->logger->warning(Argument::cetera())->shouldNotBeCalled();
-    $this->logger->debug(Argument::cetera())->shouldBeCalled();
+    $this->logger->debug(Argument::cetera())->shouldNotBeCalled();
 
     $this->assertNull($this->service->getCoursesBySubject('WI27', 'PSYCH'));
   }

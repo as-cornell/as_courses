@@ -391,8 +391,9 @@ class CoursesApiService {
    *   How long to keep it, in seconds.
    */
   protected function cacheNoClasses($url, $cid, $cache_duration) {
+    // Not logged: most instructors have no classes in some term, so a log
+    // line here is thousands of rows a day that crowd out real entries.
     $this->cache->set($cid, [], time() + $cache_duration);
-    $this->logger->debug('No classes for URL: @url', ['@url' => $url]);
   }
 
 }

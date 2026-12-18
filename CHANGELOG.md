@@ -2,6 +2,16 @@
 
 All notable changes to the AS Courses module will be documented in this file.
 
+## [2.1.2] - 2026-12-18
+
+### Changed
+
+- "No classes" results are no longer logged. The debug line added in 2.1.1
+  wrote one row per instructor and term each time its cache entry expired,
+  about 12,500 rows a day on the departments site, which pushed real entries
+  out of a 50,000-row log within days. The results are still cached as
+  before.
+
 ## [2.1.1] - 2026-12-01
 
 ### Fixed
